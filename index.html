@@ -53,8 +53,9 @@ import {initializeApp} from
 "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {getAuth,signInAnonymously} from
 "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import {getDatabase,ref,onValue,runTransaction,get} from
+import {getDatabase,ref,onValue,runTransaction,get,update} from
 "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+
 import {Chess} from
 "https://cdn.jsdelivr.net/npm/chess.js@1.0.0/dist/esm/chess.js";
 
@@ -218,22 +219,23 @@ async function join(id){
 
   const roomRef = ref(db,"rooms/"+id);
   const snapshot = await get(roomRef);
+  const s = snapshot.val();
 
-  if(!snapshot.exists())
+  if(!s)
     throw Error("Комната не найдена");
 
-  const result = await runTransaction(roomRef,s=>{
-    if(!s)return;
-    if(s.white===uid||s.black===uid)return s;
-    if(s.black)return;
-    return {...s,black:uid};
-  });
+  if(s.white===uid || s.black===uid){
+    watch(id);
+    return;
+  }
 
-  if(!result.committed)
-    throw Error("Комната недоступна или занята");
+  if(s.black)
+    throw Error("Комната занята");
 
+  await update(roomRef,{black:uid});
   watch(id);
 }
+
 
 $("join").onclick=()=>join($("code").value.trim()).catch(error);
 
