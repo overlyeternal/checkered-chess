@@ -235,18 +235,6 @@ async function join(id){
   watch(id);
 }
 
-if(!/^[a-f0-9]{32}$/.test(id))
-throw Error("Неверный код комнаты");
-const result=await runTransaction(ref(db,"rooms/"+id),s=>{
-if(!s)return;
-if(s.white===uid||s.black===uid)return s;
-if(s.black)return;
-return {...s,black:uid};
-});
-if(!result.committed)throw Error("Комната недоступна или занята");
-watch(id);
-}
-
 $("join").onclick=()=>join($("code").value.trim()).catch(error);
 
 $("share").onclick=async()=>{
