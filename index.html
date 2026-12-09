@@ -53,7 +53,7 @@ import {initializeApp} from
 "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {getAuth,signInAnonymously} from
 "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import {getDatabase,ref,onValue,runTransaction} from
+import {getDatabase,ref,onValue,runTransaction,get} from
 "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import {Chess} from
 "https://cdn.jsdelivr.net/npm/chess.js@1.0.0/dist/esm/chess.js";
@@ -211,7 +211,30 @@ watch(id);
 }catch(e){error(e)}
 };
 
+
 async function join(id){
+  if(!/^[a-f0-9]{32}$/.test(id))
+    throw Error("Неверный код комнаты");
+
+  const roomRef = ref(db,"rooms/"+id);
+  const snapshot = await get(roomRef);
+
+  if(!snapshot.exists())
+    throw Error("Комната не найдена");
+
+  const result = await runTransaction(roomRef,s=>{
+    if(!s)return;
+    if(s.white===uid||s.black===uid)return s;
+    if(s.black)return;
+    return {...s,black:uid};
+  });
+
+  if(!result.committed)
+    throw Error("Комната недоступна или занята");
+
+  watch(id);
+}
+
 if(!/^[a-f0-9]{32}$/.test(id))
 throw Error("Неверный код комнаты");
 const result=await runTransaction(ref(db,"rooms/"+id),s=>{
