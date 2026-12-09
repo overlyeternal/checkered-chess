@@ -1,0 +1,252 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checkered Chess</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+*{box-sizing:border-box}
+body{background:#141414;color:#eee;font-family:system-ui,sans-serif;margin:0;padding:20px}
+main{max-width:480px;margin:auto}
+h1{font-size:26px;letter-spacing:-1px}
+small{color:#999}
+button,input{font:inherit;border:0;border-radius:10px;padding:12px}
+button{background:#e5e5e5;color:#111;cursor:pointer}
+button:disabled{opacity:.4}
+input{background:#292929;color:white;width:100%}
+.controls{display:flex;gap:8px;margin:12px 0}
+.controls>*{flex:1}
+#board{display:grid;grid-template-columns:repeat(8,1fr);overflow:hidden;border-radius:6px;aspect-ratio:1}
+.square{position:relative;display:grid;place-items:center;aspect-ratio:1;border-radius:0;padding:0;font-family:"Segoe UI Symbol","DejaVu Sans",serif;font-size:clamp(22px,9vw,46px)}
+.light{background:#d6d6d6}
+.dark{background:#737373}
+.white{color:#fff;text-shadow:0 0 2px #111,1px 1px #111}
+.black{color:#151515}
+.selected{box-shadow:inset 0 0 0 4px #d6bd55}
+.target:after{content:"";position:absolute;width:24%;height:24%;border-radius:50%;background:#75a878;opacity:.85}
+#status{padding:15px 0;color:#ccc}
+#history{max-height:120px;overflow:auto;color:#aaa;font-size:14px}
+#invite{overflow-wrap:anywhere;font-size:13px;color:#aaa}
+</style>
+</head>
+<body>
+<main>
+<small>PRIVATE CHESS CLUB</small>
+<h1>♞ Checkered Chess</h1>
+<div id="status">Подключение...</div>
+<div class="controls">
+<button id="create" disabled>Создать игру</button>
+<button id="share" disabled>Пригласить друга</button>
+</div>
+<div class="controls">
+<input id="code" placeholder="Код комнаты">
+<button id="join" disabled>Войти</button>
+</div>
+<p id="invite"></p>
+<div id="board"></div>
+<p id="history"></p>
+</main>
+<script type="module">
+import {initializeApp} from
+"https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import {getAuth,signInAnonymously} from
+"https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import {getDatabase,ref,onValue,runTransaction} from
+"https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+import {Chess} from
+"https://cdn.jsdelivr.net/npm/chess.js@1.0.0/dist/esm/chess.js";
+
+const firebaseConfig = {
+apiKey:"AIzaSyAqs8GgwJ2G-gCmgpwGDTZrgQDE5W2O8JA",
+authDomain:"checkered-chess.firebaseapp.com",
+projectId:"checkered-chess",
+databaseURL:"https://checkered-chess-default-rtdb.europe-west1.firebasedatabase.app/",
+storageBucket:"checkered-chess.firebasestorage.app",
+messagingSenderId:"38938784708",
+appId:"1:38938784708:web:28f61c8d89898404052a91"
+};
+
+const app=initializeApp(firebaseConfig);
+const db=getDatabase(app);
+const auth=getAuth(app);
+const tg=window.Telegram?.WebApp;
+tg?.ready();
+tg?.expand();
+
+const $=id=>document.getElementById(id);
+let uid,room,state,color,selected,unsubscribe,busy=false;
+let game=new Chess();
+
+const pieces={
+wk:"♚",wq:"♛",wr:"♜",wb:"♝",wn:"♞",wp:"♟",
+bk:"♚",bq:"♛",br:"♜",bb:"♝",bn:"♞",bp:"♟"
+};
+
+function error(e){
+$("status").textContent=e.message||String(e);
+}
+
+function replay(s){
+const g=new Chess();
+for(const m of (s.moves||"").split(" ").filter(Boolean)){
+g.move(m);
+}
+return g;
+}
+
+function render(){
+$("board").replaceChildren();
+const targets=selected?game.moves({
+square:selected,verbose:true
+}).map(m=>m.to):[];
+
+for(let r=0;r<8;r++){
+for(let c=0;c<8;c++){
+const rank=color==="b"?r+1:8-r;
+const file="abcdefgh"[color==="b"?7-c:c];
+const sq=file+rank;
+const p=game.get(sq);
+const el=document.createElement("button");
+el.className="square "+((r+c)%2?"dark":"light");
+if(p){
+el.textContent=pieces[p.color+p.type];
+el.classList.add(p.color==="w"?"white":"black");
+}
+if(selected===sq)el.classList.add("selected");
+if(targets.includes(sq))el.classList.add("target");
+el.setAttribute("aria-label",sq);
+el.onclick=()=>clickSquare(sq).catch(error);
+$("board").append(el);
+}
+}
+
+$("history").textContent=game.history().join(" · ");
+
+if(!state)return;
+if(!state.black){
+$("status").textContent="Ожидание друга...";
+}else if(game.isCheckmate()){
+$("status").textContent=game.turn()===color?
+"Мат. Ты проиграл":"Мат. Ты победил!";
+}else if(game.isDraw()){
+$("status").textContent="Ничья";
+}else{
+$("status").textContent=
+(game.turn()===color?"Твой ход":"Ход соперника")
++(game.isCheck()?" · Шах":"");
+}
+}
+
+async function clickSquare(sq){
+if(busy||!state?.black||game.isGameOver()
+||game.turn()!==color)return;
+
+const p=game.get(sq);
+if(p?.color===color){
+selected=selected===sq?null:sq;
+render();
+return;
+}
+if(!selected)return;
+
+const from=selected;
+const options=game.moves({square:from,verbose:true})
+.filter(m=>m.to===sq);
+if(!options.length)return;
+
+let promotion="q";
+if(options.some(m=>m.promotion)){
+promotion=prompt("Превращение: q — ферзь, r — ладья, b — слон, n — конь","q");
+if(!["q","r","b","n"].includes(promotion))return;
+}
+
+const expected=state.moves;
+busy=true;
+try{
+await runTransaction(ref(db,"rooms/"+room),s=>{
+if(!s||s.moves!==expected||!s.black)return;
+const g=replay(s);
+if(g.isGameOver()||g.turn()!==color)return;
+if(s[color==="w"?"white":"black"]!==uid)return;
+const m=g.move({from,to:sq,promotion});
+return {...s,moves:(s.moves+" "+m.san).trim()};
+});
+selected=null;
+}finally{
+busy=false;
+render();
+}
+}
+
+function watch(id){
+unsubscribe?.();
+room=id;
+selected=null;
+$("code").value=id;
+$("share").disabled=false;
+$("invite").textContent="Комната: "+id;
+unsubscribe=onValue(ref(db,"rooms/"+id),snap=>{
+try{
+state=snap.val();
+if(!state)throw Error("Комната не найдена");
+color=state.white===uid?"w":"b";
+game=replay(state);
+selected=null;
+render();
+}catch(e){error(e)}
+},error);
+}
+
+$("create").onclick=async()=>{
+try{
+const id=crypto.randomUUID().replaceAll("-","");
+const result=await runTransaction(ref(db,"rooms/"+id),s=>{
+if(s)return;
+return {white:uid,black:"",moves:""};
+});
+if(!result.committed)throw Error("Не удалось создать комнату");
+watch(id);
+}catch(e){error(e)}
+};
+
+async function join(id){
+if(!/^[a-f0-9]{32}$/.test(id))
+throw Error("Неверный код комнаты");
+const result=await runTransaction(ref(db,"rooms/"+id),s=>{
+if(!s)return;
+if(s.white===uid||s.black===uid)return s;
+if(s.black)return;
+return {...s,black:uid};
+});
+if(!result.committed)throw Error("Комната недоступна или занята");
+watch(id);
+}
+
+$("join").onclick=()=>join($("code").value.trim()).catch(error);
+
+$("share").onclick=async()=>{
+const link="https://t.me/checkeredchessbot?startapp="+room;
+if(tg?.initData){
+tg.openTelegramLink("https://t.me/share/url?url="+encodeURIComponent(link));
+}else{
+await navigator.clipboard.writeText(location.origin+location.pathname+"?room="+room);
+$("invite").textContent="Ссылка скопирована";
+}
+};
+
+render();
+try{
+const credential=await signInAnonymously(auth);
+uid=credential.user.uid;
+$("create").disabled=false;
+$("join").disabled=false;
+$("status").textContent="Создай игру или войди в комнату";
+const id=tg?.initDataUnsafe?.start_param||
+new URLSearchParams(location.search).get("room");
+if(id)await join(id);
+}catch(e){error(e)}
+</script>
+</body>
+</html>
